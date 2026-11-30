@@ -2054,10 +2054,13 @@ static void initStringCacheEntry(
 	SelectObject(dd.hdc, aChosenFontHandle);
 	TEXTMETRIC tm;
 	GetTextMetrics(dd.hdc, &tm);
-	theCacheEntry.padX = dropTo<u16>(
-		max<LONG>(kMinTextPaddingX, tm.tmHeight / kTextPaddingDivX));
-	theCacheEntry.padY = dropTo<u16>(
-		max<LONG>(kMinTextPaddingY, tm.tmHeight / kTextPaddingDivY));
+	if( getMenuAppearance(dd.menuID).itemType != eMenuItemType_Label )
+	{
+		theCacheEntry.padX = dropTo<u16>(
+			max<LONG>(kMinTextPaddingX, tm.tmHeight / kTextPaddingDivX));
+		theCacheEntry.padY = dropTo<u16>(
+			max<LONG>(kMinTextPaddingY, tm.tmHeight / kTextPaddingDivY));
+	}
 }
 
 
@@ -2256,11 +2259,30 @@ static void drawMenuItemLabel(
 		SetTextColor(dd.hdc, theItemApp.labelColor);
 		SetBkColor(dd.hdc, theItemApp.baseColor);
 		RECT aStrRect = theDrawRect;
-		if( theMaxBorderSize > 0 )
+		UINT aHorizFlag = DT_CENTER;
+		UINT aVertFlag = DT_VCENTER;
+		if( theMenuApp.itemType == eMenuItemType_Label )
+		{// Use menu alignment for label alignment as well
+			switch(getMenuLayout(dd.menuID).alignmentX)
+			{
+			case eAlignment_Min:	aHorizFlag = DT_LEFT;	break;
+			case eAlignment_Center:	aHorizFlag = DT_CENTER;	break;
+			case eAlignment_Max:	aHorizFlag = DT_RIGHT;	break;
+			}
+			switch(getMenuLayout(dd.menuID).alignmentY)
+			{
+			case eAlignment_Min:	aVertFlag = DT_TOP;		break;
+			case eAlignment_Center:	aVertFlag = DT_VCENTER;	break;
+			case eAlignment_Max:	aVertFlag = DT_BOTTOM;	break;
+			}
+		}
+		else if( theMaxBorderSize > 0 )
+		{
 			InflateRect(&aStrRect, -theMaxBorderSize, -theMaxBorderSize);
+		}
 		drawLabelString(dd, aStrRect, widen(theLabel),
 			sFonts[theMenuApp.fontID].handle,
-			DT_WORDBREAK | DT_CENTER | DT_VCENTER,
+			DT_WORDBREAK | aHorizFlag | aVertFlag,
 			theCacheEntry.str);
 	}
 	else if( theCacheEntry.type == eMenuItemLabelType_Bitmap )
