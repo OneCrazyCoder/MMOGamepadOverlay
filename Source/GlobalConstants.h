@@ -220,9 +220,10 @@ enum EMouseMode
 
 	// Below are not valid to send to InputDispatcher::setMouseMode()
 	eMouseMode_HideOrLook,	// _Default, unless it is _Cursor, then _Hide
-	eMouseMode_PostJump,	// Cursor mode just after a jump
+	eMouseMode_PostMoveTo,	// Cursor mode just after a quick move to a hotspot
+	eMouseMode_PostJump,	// Cursor mode just after an instant jump
 	eMouseMode_JumpClicked,	// Cursor mode just after jump-then-click event
-	eMouseMode_SwapToLook,	// Transitioning to LookOnly from aonther Look mode
+	eMouseMode_SwapToLook,	// Transitioning to LookOnly from another Look mode
 	eMouseMode_SwapToTurn,	// Transitioning to LookTurn from another Look mode
 	eMouseMode_LookReady,	// Cursor in place but haven't clicked to start yet
 

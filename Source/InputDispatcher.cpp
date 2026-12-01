@@ -1134,6 +1134,7 @@ static bool isSafeAsyncKey(int theVKey)
 	// Mouse buttons are not safe while in certain mouse modes
 	if( isMouseButton(theVKey) &&
 		(sTracker.mouseMode == eMouseMode_Hide ||
+		 sTracker.mouseMode == eMouseMode_PostMoveTo ||
 		 sTracker.mouseMode == eMouseMode_PostJump ||
 		 sTracker.mouseMode == eMouseMode_JumpClicked ||
 		 sTracker.queue.mouseJumpQueued() ||
@@ -1176,6 +1177,7 @@ static inline void setCurrentMouseMode(EMouseMode theMouseMode)
 	switch(oldMouseMode)
 	{
 	case eMouseMode_Default:
+	case eMouseMode_PostMoveTo:
 	case eMouseMode_PostJump:
 	case eMouseMode_JumpClicked:
 		oldMouseMode = eMouseMode_Cursor;
@@ -1184,6 +1186,7 @@ static inline void setCurrentMouseMode(EMouseMode theMouseMode)
 	switch(newMouseMode)
 	{
 	case eMouseMode_Default:
+	case eMouseMode_PostMoveTo:
 	case eMouseMode_PostJump:
 	case eMouseMode_JumpClicked:
 		newMouseMode = eMouseMode_Cursor;
@@ -2871,9 +2874,10 @@ void update()
 			// Mouse is never considered actually moving
 			mouseMoving = false;
 			break;
+		case eMouseMode_PostMoveTo:
 		case eMouseMode_PostJump:
-			// If mouse was jumped but didn't click after the jump, no need for
-			// any further action - just treat as new cursor mode position
+			// If mouse was jumped but didn't click after the jump, or used
+			// interpolated move, just directly transform into cursor mode
 			setCurrentMouseMode(eMouseMode_Cursor);
 			wantDifferentMode = false;
 			break;
@@ -3281,10 +3285,12 @@ void update()
 				if( !taskIsPastDue &&
 					!sTracker.mouseJumpAttempted &&
 					(sTracker.mouseJumpToMode == eMouseMode_Cursor ||
+					 sTracker.mouseJumpToMode == eMouseMode_PostMoveTo ||
 					 sTracker.mouseJumpToMode == eMouseMode_PostJump) )
 				{// Override its destination
 					sTracker.mouseJumpDest = aCmd.pos;
-					sTracker.mouseJumpToMode = eMouseMode_PostJump;
+					sTracker.mouseJumpToMode = eMouseMode_PostMoveTo;
+					DBG_ASSERT(sTracker.nextQueuedKey == 0);
 					if( aCmd.type == eCmdType_RightClickAtHotspot )
 						sTracker.nextQueuedKey = VK_RBUTTON;
 					else if( aCmd.type == eCmdType_MouseClickAtHotspot )
@@ -3306,11 +3312,11 @@ void update()
 					sTracker.mouseJumpDest.x != aCmd.pos.x ||
 					sTracker.mouseJumpDest.y != aCmd.pos.y;
 				sTracker.mouseJumpDest = aCmd.pos;
-				sTracker.mouseJumpToMode = eMouseMode_PostJump;
 				sTracker.mouseAllowMidJumpControl =
 					(aCmd.type == eCmdType_MoveMouseToHotspot ||
 					 aCmd.type == eCmdType_MoveMouseToOffset) &&
 					(sTracker.mouseMode == eMouseMode_Cursor ||
+					 sTracker.mouseMode == eMouseMode_PostMoveTo ||
 					 sTracker.mouseMode == eMouseMode_PostJump);
 				if( aCmd.type == eCmdType_RightClickAtHotspot )
 					sTracker.nextQueuedKey = VK_RBUTTON;
@@ -3320,6 +3326,7 @@ void update()
 				sTracker.mouseJumpAttempted = false;
 				sTracker.mouseJumpVerified = false;
 				sTracker.mouseJumpInterpolate = true;
+				sTracker.mouseJumpToMode = eMouseMode_PostMoveTo;
 			}
 			break;
 		case eCmdType_MouseWheel:
@@ -3424,6 +3431,7 @@ void update()
 			 // No clicks when about to jump unless allow mid-jump control
 			 (!sTracker.mouseAllowMidJumpControl &&
 			  (sTracker.mouseJumpRequested ||
+			   sTracker.mouseMode == eMouseMode_PostMoveTo ||
 			   sTracker.mouseMode == eMouseMode_PostJump ||
 			   sTracker.mouseMode == eMouseMode_JumpClicked))) )
 		{// Mouse not in a state where can start holding a mouse button
@@ -3513,7 +3521,8 @@ void update()
 	bool readyForMouseJump = sTracker.mouseJumpRequested;
 	if( readyForMouseJump )
 	{
-		if( sTracker.mouseJumpToMode == eMouseMode_PostJump &&
+		if( (sTracker.mouseJumpToMode == eMouseMode_PostMoveTo ||
+			 sTracker.mouseJumpToMode == eMouseMode_PostJump) &&
 			!readyForQueuedKey &&
 			!sTracker.queue.mouseJumpQueued() &&
 			(hiddenCursorMode(sTracker.mouseMode) ||
@@ -3726,10 +3735,10 @@ void update()
 			{// Mouse button that wanted to be "clicked" once in a sequence
 				// Should release the mouse button for next queued key action
 				sTracker.nextQueuedKey = dropTo<u16>(aVKey | kVKeyReleaseFlag);
+				// Instant jumps with immediate click after become JumpClicked
+				// (which will have the mouse jump back to its previous pos)
 				if( sTracker.mouseMode == eMouseMode_PostJump )
-				{// If jumped first then clicked, next restore previous pos
 					setCurrentMouseMode(eMouseMode_JumpClicked);
-				}
 			}
 		}
 	}
