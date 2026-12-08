@@ -629,8 +629,8 @@ static EResult checkForVKeyHotspotPos(
 			suffix.insert(suffix.begin(), out[out.size()-1]);
 			out.erase(out.size()-1);
 		}
-		out.push_back(kVKeyMouseJump);
 	}
+	out.push_back(kVKeyMouseJump);
 
 	// Encode the hotspot ID into 14-bit as in checkForVKeySeqPause()
 	out.push_back(u8(((aHotspotID >> 7) & 0x7F) | 0x80));
@@ -652,7 +652,7 @@ static std::string namesToVKeySequence(
 		return result;
 
 	bool expectingWaitTime = false;
-	bool expectingJumpPos = false;
+	int aJumpCmdIndex = -1;
 	for(int i = 0, end = intSize(theNames.size()); i < end; ++i)
 	{
 		const std::string& aName = theNames[i];
@@ -667,7 +667,7 @@ static std::string namesToVKeySequence(
 			expectingWaitTime = false;
 			continue;
 		}
-		else if( expectingJumpPos )
+		else if( aJumpCmdIndex >= 0 )
 		{
 			const EResult aResult = checkForVKeyHotspotPos(
 				aName, result, false);
@@ -675,7 +675,19 @@ static std::string namesToVKeySequence(
 				continue;
 			if( aResult == eResult_Ok )
 			{
-				expectingJumpPos = false;
+				aJumpCmdIndex = -1;
+				continue;
+			}
+			// Jump command name could be a key bind name not a cursor jump
+			i = aJumpCmdIndex;
+			const int aKeyBindID = sKeyBinds.findIndex(theNames[i]);
+			if( aKeyBindID < sKeyBinds.size() )
+			{
+				// Encode the ID into 14-bit as in checkForVKeySeqPause()
+				result.push_back(kVKeyTriggerKeyBind);
+				result.push_back(u8(((aKeyBindID >> 7) & 0x7F) | 0x80));
+				result.push_back(u8((aKeyBindID & 0x7F) | 0x80));
+				aJumpCmdIndex = -1;
 				continue;
 			}
 			// Didn't get jump pos as expected - abort!
@@ -739,8 +751,7 @@ static std::string namesToVKeySequence(
 		else if( aVKey == kVKeyMouseJump )
 		{
 			// Get name of hotspot to jump cursor to next
-			expectingJumpPos = true;
-			result.push_back(dropTo<char>(aVKey));
+			aJumpCmdIndex = i;
 		}
 		else if( aVKey == kVkeyCancelMove )
 		{
