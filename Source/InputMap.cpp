@@ -326,6 +326,7 @@ static std::vector<ButtonRemap> sButtonRemaps;
 static std::vector<std::string> sParsedString(16);
 static std::string sSectionPrintName;
 static std::string sPropertyPrintName;
+static std::string sCommandPrintString;
 
 
 //------------------------------------------------------------------------------
@@ -2491,6 +2492,9 @@ static MenuItem stringToMenuItem(
 		theString = theString.substr(1);
 	}
 
+	// Past the label and prefix stuff - rest of string should be the command
+	sCommandPrintString = theString;
+
 	if( theString == ".." || commandWordToID(theString) == eCmdWord_Back )
 	{// Go back one sub-menu
 		aMenuItem.cmd.type = eCmdType_MenuBack;
@@ -2558,18 +2562,6 @@ static MenuItem stringToMenuItem(
 		sMenus.vals()[theMenuID].rootMenuID,
 		allowControlCmds);
 	aMenuItem.cmd.skipMenuConfirm = shouldSkipMenuConfirm;
-	if( aMenuItem.cmd.type == eCmdType_Invalid )
-	{
-		// Possibly just forgot the > at front of a plain string
-		aMenuItem.cmd = parseChatBoxMacro(">" + theString);
-		logError("%s (%s): '%s' unsure of meaning of '%s'. "
-				 "Assigning as a chat box macro. "
-				 "Add > to start of it if this was the intent!",
-				sSectionPrintName.c_str(),
-				sPropertyPrintName.c_str(),
-				aMenuItem.debugLabel().c_str(),
-				theString.c_str());
-	}
 
 	return aMenuItem;
 }
@@ -2581,7 +2573,7 @@ static void applyMenuProperty(
 	const std::string& thePropVal)
 {
 	Menu& theMenu = sMenus.vals()[theMenuID];
-
+	sCommandPrintString = thePropVal;
 	const EPropertyType aPropType = propKeyToType(thePropKey);
 	MenuItem* aMenuItem = null;
 	switch(aPropType)
@@ -2822,7 +2814,7 @@ static void applyMenuProperty(
 		swap(anOldPropertyName, sPropertyPrintName);
 		sSectionPrintName = anOldSectionName + " (" + anOldPropertyName + ")";
 		sPropertyPrintName = aMenuItem->debugLabel();
-		reportCommandAssignment(aMenuItem->cmd, thePropVal);
+		reportCommandAssignment(aMenuItem->cmd, sCommandPrintString);
 		swap(anOldSectionName, sSectionPrintName);
 		swap(anOldPropertyName, sPropertyPrintName);
 	}
@@ -3890,6 +3882,9 @@ static void loadDataFromProfile(
 		referencedLayers.reset();
 		validateLayer(aLayerID, referencedLayers);
 	}
+	sSectionPrintName.clear();
+	sPropertyPrintName.clear();
+	sCommandPrintString.clear();
 }
 
 
