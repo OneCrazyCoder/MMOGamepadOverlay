@@ -72,6 +72,7 @@ const char* kSyncPositionPropName = "SyncPosition";
 const char* kItemTypePropName = "ItemType";
 const char* kItemSizePropName = "ItemSize";
 const char* kSyncItemSizePropName = "SyncItemSize";
+const char* kItemDispCountPropName = "ItemDisplayCount";
 const char* kAlignmentPropName = "Alignment";
 const char* kSyncAlignmentPropName = "SyncAlignment";
 const char* kFontNamePropName = "Font";
@@ -219,6 +220,7 @@ struct ZERO_INIT(MenuLayout)
 	u16 altLabelWidth;
 	s16 gapSizeX;
 	s16 gapSizeY;
+	u16 maxDisplayCount;
 
 	bool operator==(const MenuLayout& rhs) const
 	{ return std::memcmp(this, &rhs, sizeof(MenuLayout)) == 0; }
@@ -379,12 +381,14 @@ struct OverlayPaintState
 	u16 selection;
 	u16 flashing;
 	u16 prevFlashing;
+	bool disabled; // don't draw selected item differently
 
 	OverlayPaintState() :
 		flashStartTime(),
 		selection(kInvalidID),
 		flashing(kInvalidID),
-		prevFlashing(kInvalidID)
+		prevFlashing(kInvalidID),
+		disabled(false)
 	{}
 };
 
@@ -1082,6 +1086,12 @@ static void fetchMenuLayoutProperties(
 		{
 			theDestLayout.altLabelWidth = dropTo<u16>(aWidth);
 		}
+	}
+
+	if( PropString p = getPropString(thePropMap, kItemDispCountPropName) )
+	{
+		theDestLayout.maxDisplayCount =
+			u16(clamp(stringToInt(p.str), 0, 0xFFFF));
 	}
 }
 
@@ -2495,7 +2505,7 @@ static void drawMenuItem(
 {
 	// Select appropriate appearance
 	OverlayPaintState& ps = sOverlayPaintStates[dd.overlayID];
-	const bool selected = theItemIdx == ps.selection;
+	const bool selected = theItemIdx == ps.selection && !ps.disabled;
 	const bool flashing = theItemIdx == ps.flashing;
 	if( selected && flashing )
 		dd.itemDrawState = eMenuItemDrawState_FlashSelected;
@@ -2545,8 +2555,9 @@ static void drawBasicMenu(DrawData& dd)
 	const MenuLayout& layout = getMenuLayout(dd.menuID);
 	const MenuAppearance& menuApp = getMenuAppearance(dd.menuID);
 	const int aPrevSelection = ps.selection;
-	ps.selection = dropTo<u16>(gDisabledOverlays.test(dd.overlayID)
-		? kInvalidID : Menus::selectedItem(dd.menuID));
+	ps.selection = dropTo<u16>(Menus::selectedItem(dd.menuID));
+	const bool wasDisabled = ps.disabled;
+	ps.disabled = gDisabledOverlays.test(dd.overlayID);
 	const int anItemCount = intSize(ps.rects.size()) - 1;
 	DBG_ASSERT(anItemCount == InputMap::menuItemCount(dd.menuID));
 	const u8 hasTitle = layout.titleHeight > 0 ? 1 : 0;
@@ -2559,10 +2570,11 @@ static void drawBasicMenu(DrawData& dd)
 
 	const bool flashingChanged = ps.flashing != ps.prevFlashing;
 	const bool selectionChanged = ps.selection != aPrevSelection;
+	const bool disabledChanged = ps.disabled != wasDisabled;
 	const bool shouldRedrawAll =
 		dd.firstDraw ||
 		((layout.gapSizeX < 0 || layout.gapSizeY < 0) &&
-			(flashingChanged || selectionChanged));
+			(flashingChanged || selectionChanged || disabledChanged));
 
 	bool redrawSelectedItem = false;
 	for(int itemIdx = 0; itemIdx < anItemCount; ++itemIdx)
@@ -2574,13 +2586,14 @@ static void drawBasicMenu(DrawData& dd)
 		if( shouldRedrawAll ||
 			(selectionChanged &&
 				(itemIdx == aPrevSelection || itemIdx == ps.selection)) ||
+			(disabledChanged && itemIdx == ps.selection) ||
 			(flashingChanged &&
 				(itemIdx == ps.prevFlashing || itemIdx == ps.flashing)) )
 		{
 			// Non-rect shapes may not fully overwrite previous drawing,
 			if( !dd.firstDraw && menuApp.itemType != eMenuItemType_Rect )
 				eraseRect(dd, ps.rects[itemIdx+1]);
-			if( itemIdx == ps.selection &&
+			if( itemIdx == ps.selection && !ps.disabled &&
 				(layout.gapSizeX < 0 || layout.gapSizeY < 0) )
 			{// Make sure selection is drawn on top of other items
 				redrawSelectedItem = true;
@@ -2615,9 +2628,13 @@ static void drawSlotsMenu(DrawData& dd)
 	const MenuAppearance& menuApp = getMenuAppearance(dd.menuID);
 	const int aPrevSelection = ps.selection;
 	ps.selection = dropTo<u16>(Menus::selectedItem(dd.menuID));
-	const int anItemCount = intSize(ps.rects.size()) -
-		(layout.altLabelWidth ? 2 : 1);
-	DBG_ASSERT(anItemCount == InputMap::menuItemCount(dd.menuID));
+	const bool wasDisabled = ps.disabled;
+	ps.disabled = gDisabledOverlays.test(dd.overlayID);
+	const int anItemCount = InputMap::menuItemCount(dd.menuID);
+	const int aCompCount = layout.maxDisplayCount > 0
+		? min<int>(layout.maxDisplayCount, anItemCount) : anItemCount;
+	DBG_ASSERT(aCompCount == intSize(ps.rects.size()) -
+		(layout.altLabelWidth ? 2 : 1));
 	DBG_ASSERT(ps.selection < anItemCount);
 	const u8 hasTitle = layout.titleHeight > 0 ? 1 : 0;
 	std::vector<LabelDrawCacheEntry>& labelCache =
@@ -2630,6 +2647,7 @@ static void drawSlotsMenu(DrawData& dd)
 
 	const bool flashingChanged = ps.flashing != ps.prevFlashing;
 	const bool selectionChanged = ps.selection != aPrevSelection;
+	const bool disabledChanged = ps.disabled != wasDisabled;
 	const bool shouldRedrawAll = dd.firstDraw || selectionChanged;
 
 	// Draw alternate label for selected item off to the side
@@ -2664,29 +2682,26 @@ static void drawSlotsMenu(DrawData& dd)
 
 	// Make sure only flash top slot even if selection changes during flash
 	if( ps.flashing != kInvalidID )
-		ps.flashing = ps.selection;
+		ps.flashing = dropTo<u16>(ps.selection);
 
 	// Draw in a wrapping fashion, starting with ps.selection+1 being drawn
 	// just below the top slot, and ending when draw ps.selection last at top
-	for(int compIdx = (1 % anItemCount),
+	for(int compIdx = (1 % aCompCount),
 		itemIdx = (ps.selection + 1) % anItemCount; /*until break*/;
 		itemIdx = (itemIdx + 1) % anItemCount,
-		compIdx = (compIdx + 1) % anItemCount)
+		compIdx = (compIdx + 1) % aCompCount)
 	{
-		const bool isSelection = itemIdx == ps.selection;
+		const bool isSelection = compIdx == 0;
+		if( isSelection )
+			itemIdx = ps.selection;
 		if( shouldRedrawAll ||
-			(isSelection && flashingChanged) )
+			(isSelection && (flashingChanged || disabledChanged)) )
 		{
 			if( !dd.firstDraw && menuApp.itemType != eMenuItemType_Rect )
 				eraseRect(dd, ps.rects[compIdx+1]);
-			// While disabled draw selection as a non-selected item
-			const u16 aSelectionBackup = ps.selection;
-			if( isSelection && gDisabledOverlays.test(dd.overlayID) )
-				ps.selection = kInvalidID;
 			drawMenuItem(dd, compIdx+1, itemIdx,
 				InputMap::menuItemLabel(dd.menuID, itemIdx),
 				itemIdx + hasTitle);
-			ps.selection = aSelectionBackup;
 		}
 		if( isSelection )
 			break;
@@ -3969,7 +3984,18 @@ void updateWindowLayout(
 	{
 	case eMenuStyle_Slots:
 		aWinScalingSizeX += theLayout.altLabelWidth;
-		// fall through
+		aMenuItemYCount = aMenuItemCount =
+			theLayout.maxDisplayCount > 0
+				? min<int>(theLayout.maxDisplayCount,
+						InputMap::menuItemCount(theMenuID))
+				: InputMap::menuItemCount(theMenuID);
+		ps.rects.reserve(1 + aMenuItemCount);
+		aWinBaseSizeY *= aMenuItemYCount;
+		aWinScalingSizeY *= aMenuItemYCount;
+		if( aMenuItemYCount > 1 )
+			aWinScalingSizeY += theLayout.gapSizeY * (aMenuItemYCount - 1);
+		aWinScalingSizeY += theLayout.titleHeight;
+		break;
 	case eMenuStyle_List:
 		aMenuItemYCount = aMenuItemCount = InputMap::menuItemCount(theMenuID);
 		ps.rects.reserve(1 + aMenuItemCount);

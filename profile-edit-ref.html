@@ -494,7 +494,7 @@ Hold R1 <span class="token attr-value"><span class="token punctuation">=</span> 
 <p>There are three types of signals that are sent out to activate these commands - initially pressing a Gamepad button, using a Key Bind by name (including as part of a Key Sequence or Key Bind Cycle), or a few special-case signals.</p>
 <p>To run a command when a button is pressed, even when another, higher layer has something assigned to that button, use the syntax <code>When Press ButtonName = Command</code>. Example: <code>When press L2 = Remove this layer</code>.</p>
 <p>To run a command when a Key Bind is used, use the syntax <code>When KeyBindName = Command</code>. Examples: <code>When Sit = Remove this layer</code> or <code>When MoveForward = Remove this layer</code>. <em>As you may be able to tell, a layer removing itself is the most common use for signal commands.</em></p>
-<p>The special-case signals are Move, Turn, Strafe, Stop, Mouse Moves, and Mouse Stops. If assign Move/Mouse to analog sticks, for example, the Move signals are sent when the stick is first pressed in any direction, but not repeatedly if “spin the stick”, and the Stop signals are sent when the stick returns to neutral.</p>
+<p>The special-case signals are Move, Turn, Strafe, Stop, Mouse Moves, and Mouse Stops. If assign Move/Mouse to analog sticks, for example, the Move signals are sent when the stick is first pressed in any direction, but not repeatedly if “spin the stick”, and the Stop signals are sent when the stick returns to neutral. <em>NOTE: The Mouse Moves/Stops signals only trigger for the basic <code>= Move Mouse</code> command or one of its directional variants, and not any of the other various methods of moving the mouse cursor.</em></p>
 <p>Some other things to note:</p>
 <ul>
 <li>
@@ -580,10 +580,10 @@ Hold R1 <span class="token attr-value"><span class="token punctuation">=</span> 
 <span class="token constant">PS_X</span> <span class="token attr-value"><span class="token punctuation">=</span> Confirm MainMenu</span>
 <span class="token constant">Circle</span> <span class="token attr-value"><span class="token punctuation">=</span> Back MainMenu</span>
 </code></pre>
-<h3 id="menu-back-command-closing-a-menu">Menu Back command (closing a menu)</h3>
+<h3 id="menu-back-property-closing-a-menu">Menu Back= property (closing a menu)</h3>
 <p>Technically, menus are never actually opened, closed, or disabled. They are always there, it is just a matter of whether or not they are visible (via the <code>ShowMenus=</code> property on an active layer) and whether any buttons currently are assigned to control them. This is why when you want to “open” a menu, it makes sense to use <code>=Reset &lt;MenuName&gt;</code> as the first command on it, as it will otherwise still be in whatever state it was last seen in.</p>
 <p>You can give the appearance of a menu being closed or disabled by hiding the menu and/or making sure no buttons are assigned to control it (in fact, a menu will automatically fade to its <code>InactiveAlpha=</code> transparency level if it is visible yet detects no buttons are currently assigned to control it, to help indicate it is effectively disabled).</p>
-<p>In order to simulate closing a menu when trying to back out of one via the <code>=Back &lt;MenuName&gt;</code> command, you can take advantage of a special command property you can add to any menu or sub-menu - <code>Back=</code>. This command is run whenever the Back command is used on that menu or sub-menu.</p>
+<p>In order to simulate closing a menu when trying to back out of one via the <code>=Back &lt;MenuName&gt;</code> command, you can take advantage of a special property you can add to any menu or sub-menu - <code>Back=</code>. This command is run whenever the Back command is used on that menu or sub-menu.</p>
 <p>For the earlier example of MainMenu being controlled by Layer.MainMenu, when the user presses Circle from the root menu, the menu could appear to close by removing the MainMenu layer, which will hide the menu (because the <code>ShowMenus=</code> property making it visible will be gone) and stop controlling it (because the various button assignments related to it will also be gone):</p>
 <pre class=" language-ini"><code class="prism  language-ini"><span class="token selector">[Menu.MainMenu]</span>
 <span class="token constant">Style</span> <span class="token attr-value"><span class="token punctuation">=</span> List</span>
@@ -594,10 +594,10 @@ Hold R1 <span class="token attr-value"><span class="token punctuation">=</span> 
 ...
 </code></pre>
 <p>Note that like with actual menu items, the special Back command of a “root” menu is <em>not</em> automatically used by any of its sub-menus. Each sub-menu would need their own copy of the Back command if they want to do the same thing the root menu does. This is so backing out of a sub-menu won’t end up “closing” the entire menu structure.</p>
-<h3 id="menu-auto-command">Menu Auto command</h3>
+<h3 id="menu-auto-property">Menu Auto= property</h3>
 <p>Similar to the “Auto” button for each <em>Controls Layer</em>, and a counterpoint to the Back property above, you can add an <code>Auto=</code> property to a sub-menu which can be set to a direct input command to be used whenever that sub-menu is opened. This command will also run when returning to a menu from using “Back” or “Reset” (which is the only time it would run on a root menu since they never “open” initially and opening a sub-menu does <em>not</em> run the root menu’s Auto command).</p>
 <p><em>Pro tip - On a root menu only, you can set <code>Auto = .SubMenuName</code> to set a sub-menu as the initial/reset menu in place of having any actual menu items, with the root menu acting more as the source for default appearance and behaviors then an actual menu. Useful to allow customizing menus at runtime via variables.</em></p>
-<h3 id="menu-confirm-command">Menu Confirm command</h3>
+<h3 id="menu-confirm-property">Menu Confirm= property</h3>
 <p>Some menus may want to always take an additional action after the menu item command. For example, you may want to have a menu back out to the previous menu (using <code>..</code>) or hide entirely (by removing the controlling layer) when a menu item is chosen.</p>
 <p>This is done by adding a <code>Confirm=</code> property to the menu, assigned to whatever command you want to run after a menu item’s command is executed via the <code>=Confirm &lt;MenuName&gt;</code> command assigned to a button.</p>
 <p>Unlike the menu <code>Back=</code> and <code>Auto=</code> property commands, setting <code>Confirm=</code> on the root menu <em>will</em> apply that same action to all sub-menus, unless they override it with their own version (possibly set to “Do Nothing”).</p>
@@ -642,6 +642,7 @@ Hold R1 <span class="token attr-value"><span class="token punctuation">=</span> 
 ...
 </code></pre>
 <p><em>The alternate label can be replaced with an image, including possibly one copied from the game’s window dynamically, just like normal labels, as covered later.</em></p>
+<p>This unique menu style has another special property: <code>ItemDisplayCount=</code>. If set to anything but 0, it limits how many slots are actually visible at once, starting from the top (selected) one - i.e. setting it to 1 would show only the current selection.</p>
 <h3 id="dir-menu-style">4Dir Menu Style</h3>
 <p>This special Menu style is designed after the “Quick Chat” menu in EQOA, which allows for quickly selecting a menu item through a series of direction presses without needing to ever press a <em>confirm</em> button. For this menu, no numbered menu items are specified, only the directional menu items discussed above are used. So for macros in the style of EQOA, you could define a Menu like this:</p>
 <pre class=" language-ini"><code class="prism  language-ini"><span class="token selector">[Menu.Macros]</span>

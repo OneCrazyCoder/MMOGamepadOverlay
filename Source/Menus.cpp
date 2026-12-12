@@ -652,6 +652,8 @@ Command reset(int theRootMenuID)
 		sActiveSubMenu[theOverlayID] = dropTo<u16>(theNewMenuID);
 		gFullRedrawOverlays.set(theOverlayID);
 		changeMade = true;
+		// Cancel any confirmation flashes when back out of a sub-menu
+		gConfirmedMenuItem[theOverlayID] = kInvalidID;
 	}
 
 	if( sSelectedItem[theNewMenuID] != theMenuItem )
@@ -659,8 +661,6 @@ Command reset(int theRootMenuID)
 		sSelectedItem[theNewMenuID] = theMenuItem;
 		gRefreshOverlays.set(theOverlayID);
 		changeMade = true;
-		// Cancel any confirmation flashes when back out of a sub-menu
-		gConfirmedMenuItem[theOverlayID] = kInvalidID;
 	}
 
 	Command result = InputMap::menuAutoCommand(theNewMenuID);

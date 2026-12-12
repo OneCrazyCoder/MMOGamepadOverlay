@@ -168,6 +168,7 @@ EPropertyType propKeyToType(const std::string& theName)
 				{ "ItemType",					ePropType_Appearance	},
 				{ "ItemSize",					ePropType_Appearance	},
 				{ "SyncItemSize",				ePropType_Appearance	},
+				{ "ItemDisplayCount",			ePropType_Appearance	},
 				{ "Alignment",					ePropType_Appearance	},
 				{ "SyncAlignment",				ePropType_Appearance	},
 				{ "Font",						ePropType_Appearance	},
