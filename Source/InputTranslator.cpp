@@ -197,12 +197,21 @@ struct ZERO_INIT(ActiveSignal)
 	Command cmd;
 };
 
+struct ActiveTimer
+{
+	int initialVal;
+	int interval;
+	int lastSetVal;
+	DWORD startTickCount;
+};
+
 struct TranslatorState
 {
 	ButtonState gamepadButtons[eBtn_Num];
 	std::vector<LayerState> layers;
 	std::vector<u16> layerOrder;
 	std::vector<ActiveSignal> signalCommands;
+	VectorMap<u16, ActiveTimer> timerVars;
 	ButtonState* exclusiveAutoRepeatButton;
 	int layersAddedCount;
 	int exclusiveAutoRepeatDelay;
@@ -223,6 +232,7 @@ struct TranslatorState
 		layers.clear();
 		layerOrder.clear();
 		signalCommands.clear();
+		timerVars.clear();
 		layersAddedCount = 0;
 		exclusiveAutoRepeatButton = null;
 		exclusiveAutoRepeatDelay = 0;
@@ -1175,6 +1185,42 @@ static void updateMouseForMenu(int theRootMenuID, bool canClick = false)
 }
 
 
+static bool trySetVarAsTimer(
+	const Command& theCmd,
+	const std::string& theVarVal)
+{
+	// Var temp set to "3 seconds" etc turns into 3->2->1 countdown timer
+	DBG_ASSERT(theCmd.type == eCmdType_SetVariable);
+	if( theVarVal.empty() || !theCmd.temporary )
+		return false;
+	if( theVarVal[0] < '0' || theVarVal[0] > '9' )
+		return false;
+	size_t aPos = 0;
+	const std::string& aNumberStr = fetchNextItem(
+		theVarVal, aPos, " ", false);
+	if( aPos >= theVarVal.size() )
+		return false;
+	if( !isAnInteger(aNumberStr) )
+		return false;
+	ActiveTimer aNewTimer;
+	aNewTimer.interval = 0;
+	const std::string& anIntervalStr = upper(theVarVal.substr(aPos));
+	if( hasPrefix(anIntervalStr, "second") )
+		aNewTimer.interval = 1000;
+	else if( hasPrefix(anIntervalStr, "minute") )
+		aNewTimer.interval = 60000;
+	else if( hasPrefix(anIntervalStr, "hour") )
+		aNewTimer.interval = 3600000;
+	if( aNewTimer.interval == 0 )
+		return false;
+	aNewTimer.initialVal = aNewTimer.lastSetVal = stringToInt(aNumberStr);
+	aNewTimer.startTickCount = GetTickCount();
+	sState.timerVars.setValue(theCmd.variableID, aNewTimer);
+	Profile::setVariable(theCmd.variableID, aNumberStr, true);
+	return true;
+}
+
+
 static void processCommand(
 	ButtonState* theBtnState,
 	const Command& theCmd,
@@ -1314,18 +1360,26 @@ static void processCommand(
 		processCommand(theBtnState, aForwardCmd);
 		break;
 	case eCmdType_SetVariable:
-		Profile::setVariable(
-			theCmd.variableID,
-			InputMap::cmdString(theCmd),
-			theCmd.temporary);
+		{
+			const std::string& aVarVal = InputMap::cmdString(theCmd);
+			if( !trySetVarAsTimer(theCmd, aVarVal) )
+			{
+				Profile::setVariable(
+					theCmd.variableID, aVarVal, theCmd.temporary);
+			}
+		}
 		break;
 	case eCmdType_RequestVariable:
-		Profile::setVariable(
-			theCmd.variableID,
-			 Dialogs::getString(
-				 InputMap::cmdString(theCmd),
-				 Profile::getVariable(theCmd.variableID)),
-			theCmd.temporary);
+		{
+			const std::string& aVarVal = Dialogs::getString(
+				InputMap::cmdString(theCmd),
+				Profile::getVariable(theCmd.variableID));
+			if( !trySetVarAsTimer(theCmd, aVarVal) )
+			{
+				Profile::setVariable(
+					theCmd.variableID, aVarVal, theCmd.temporary);
+			}
+		}
 		break;
 	case eCmdType_StartAutoRun:
 		sResults.charMoveStartAutoRun = true;
@@ -1948,6 +2002,27 @@ static bool tryAddLayerFromButton(
 }
 
 
+static void processTimerVariables()
+{
+	DWORD aCurrTickCount = GetTickCount();
+	for(int i = 0, end = intSize(sState.timerVars.size()); i < end; ++i)
+	{
+		ActiveTimer& aTimer = sState.timerVars[i].second;
+		if( aTimer.lastSetVal <= 0 )
+			continue;
+		const int aNewVal = aTimer.initialVal -
+			int(aCurrTickCount - aTimer.startTickCount) / aTimer.interval;
+		if( aNewVal >= aTimer.lastSetVal )
+			continue;
+		aTimer.lastSetVal = max(aNewVal, 0);
+		Profile::setVariable(
+			sState.timerVars[i].first,
+			toString(aTimer.lastSetVal),
+			true);
+	}
+}
+
+
 static void processFiredSignals()
 {
 	gFiredSignals.reset(eBtn_None); // dummy signal, ignored
@@ -2197,6 +2272,9 @@ void cleanup()
 
 void update()
 {
+	// Update any active countdown timer variables
+	processTimerVariables();
+
 	// Respond to any signals sent by key binds etc last dispatch update
 	processFiredSignals();
 
