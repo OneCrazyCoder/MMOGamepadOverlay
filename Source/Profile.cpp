@@ -2001,6 +2001,9 @@ static void propogatePropertyChange(
 	PropertyMap& aSection = sSectionsMap.vals()[theSectionID];
 	DBG_ASSERT(thePropertyID >= 0 && thePropertyID < aSection.size());
 	Property& aProp = aSection.vals()[thePropertyID];
+	std::string anOldPropStr;
+	if( recursed )
+		anOldPropStr = aProp.str;
 	if( !aProp.pattern.empty() )
 	{
 		aProp.str.clear();
@@ -2020,7 +2023,8 @@ static void propogatePropertyChange(
 						sVarPropDepList.begin(),
 						sVarPropDepList.end(),
 						aSearchVarDep);
-				itr != sVarPropDepList.end() && int(itr->varID) == thePropertyID;
+				itr != sVarPropDepList.end() &&
+					int(itr->varID) == thePropertyID;
 				++itr)
 			{
 				propogatePropertyChange(itr->sectID, itr->propID, true);
@@ -2029,8 +2033,9 @@ static void propogatePropertyChange(
 			}
 		} while(sVarPropDepListModified && !recursed);
 	}
-	else
-	{// Log property update in sChangedSectionsMap for other modules as well
+
+	if( !recursed || anOldPropStr != aProp.str )
+	{
 		sChangedSectionsMap.findOrAdd(sSectionsMap.keys()[theSectionID])
 			.setValue(aSection.keys()[thePropertyID], aProp);
 	}
@@ -2076,8 +2081,8 @@ static void setPropertyAfterLoad(
 		aProp.pattern = theValue;
 
 		// Apply variable expansion (or just move from .pattern to .str),
-		// if a variable property propogate it to other properties,
-		// and log in changes map so outside modules are informed of change
+		// log in changes map so outside modules are informed of change,
+		// and if a variable property propogate it to other properties
 		propogatePropertyChange(theSectionID, thePropertyID);
 	}
 
@@ -3030,6 +3035,12 @@ std::string expandVars(std::string theString)
 	}
 
 	return theString;
+}
+
+
+int variableCount()
+{
+	return sSectionsMap.vals()[kVarsSectionIdx].size();
 }
 
 

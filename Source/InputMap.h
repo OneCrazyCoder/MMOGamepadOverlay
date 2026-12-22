@@ -128,4 +128,8 @@ const char* menuItemAltLabel(int theMenuID, int theMenuItemIdx);
 const char* menuDirLabel(int theMenuID, ECommandDir theDir);
 const char* keyBindLabel(int theKeyBindID);
 
+// ETC
+int varSignalID(int theVariableID);
+int varSignalID(const std::string& theVarName);
+
 } // InputMap

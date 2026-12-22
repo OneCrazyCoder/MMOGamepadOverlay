@@ -31,7 +31,7 @@ extern int gAppFrameTime;
 extern int gAppTargetFrameTime;
 
 // Signals sent out to trigger signal commands
-extern BitVector<256> gFiredSignals;
+extern BitVector<512> gFiredSignals;
 
 // Which transparent overlay windows (root menus) should be visible
 extern BitVector<32> gVisibleOverlays;

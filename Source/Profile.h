@@ -72,6 +72,7 @@ std::string variableIDToName(int theVariableID);
 std::string getVariable(int theVariableID);
 std::string getVariable(const std::string& theVarName);
 std::string expandVars(std::string theString);
+int variableCount();
 const SectionsMap& allSections();
 int getSectionID(const std::string& theSectionName); // -1 if not found
 // Returns a valid pointer to an empty map if section not found

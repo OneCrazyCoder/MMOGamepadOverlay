@@ -3309,6 +3309,34 @@ static void addWhenSignalCommand(
 		return;
 	}
 
+	// Check for variable modification signals
+	size_t aSecondWordPos = 0;
+	const std::string& aSignalNameFirstWord = upper(fetchNextItem(
+		theSignalKeyName, aSecondWordPos, " ", false));
+	if( aSecondWordPos < theSignalKeyName.size() )
+	{
+		ECommandKeyWord aKeyWord = commandWordToID(aSignalNameFirstWord);
+		if( aKeyWord == eCmdWord_Set || aKeyWord == eCmdWord_Change )
+		{
+			const int aVarID = Profile::variableNameToID(
+				theSignalKeyName.substr(aSecondWordPos));
+			if( aVarID >= 0 )
+			{
+				if( aCmd.type >= eCmdType_FirstValid )
+				{
+					sLayers.vals()[theLayerIdx].signalCommands.setValue(
+						dropTo<u16>(varSignalID(aVarID)), aCmd);
+				}
+				else
+				{
+					sLayers.vals()[theLayerIdx].signalCommands.erase(
+						dropTo<u16>(varSignalID(aVarID)));
+				}
+				return;
+			}
+		}
+	}
+
 	logError("Unrecognized signal name for '%s' requested in %s",
 		sPropertyPrintName.c_str(),
 		sSectionPrintName.c_str());
@@ -3998,7 +4026,8 @@ void loadProfile()
 	gKeyBindCycleDefaultIndex.resize(sKeyBindCycles.size());
 	gKeyBindCycleLastIndexChanged.clearAndResize(sKeyBindCycles.size());
 	gKeyBindCycleDefaultIndexChanged.clearAndResize(sKeyBindCycles.size());
-	gFiredSignals.clearAndResize(eBtn_Num + sKeyBinds.size());
+	gFiredSignals.clearAndResize(
+		eBtn_Num + sKeyBinds.size() + Profile::variableCount());
 
 	// Fill in the data
 	loadDataFromProfile(Profile::allSections(), true);
@@ -4622,6 +4651,22 @@ const char* keyBindLabel(int theKeyBindID)
 {
 	DBG_ASSERT(theKeyBindID >= 0 && theKeyBindID < sKeyBinds.size());
 	return sKeyBinds.keys()[theKeyBindID].c_str();
+}
+
+
+int varSignalID(int theVariableID)
+{
+	DBG_ASSERT(theVariableID >= 0 && theVariableID < Profile::variableCount());
+	return eBtn_Num + sKeyBinds.size() + theVariableID;
+}
+
+
+int varSignalID(const std::string& theVarName)
+{
+	const int theVarID = Profile::variableNameToID(theVarName);
+	if( theVarID < 0 )
+		return 0;
+	return varSignalID(theVarID);
 }
 
 #undef mapDebugPrint

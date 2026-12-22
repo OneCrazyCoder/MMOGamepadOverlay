@@ -703,6 +703,8 @@ ECommandKeyWord commandWordToID(const std::string& theWord)
 				{ "Repeat",			eCmdWord_Repeat		},
 				{ "Repress",		eCmdWord_Repeat		},
 				{ "Change",			eCmdWord_Change		},
+				{ "Modify",			eCmdWord_Change		},
+				{ "Alter",			eCmdWord_Change		},
 				{ "Switch",			eCmdWord_Change		},
 				{ "Update",			eCmdWord_Change		},
 				{ "Reload",			eCmdWord_Change		},

@@ -1955,7 +1955,7 @@ static void processFiredSignals()
 
 	// Swap to temp bitset in case these cause any other signals to fire
 	// (they'll be processed next time this function is called)
-	const BitVector<256> lastFiredSignals(gFiredSignals);
+	const BitVector<512> lastFiredSignals(gFiredSignals);
 	gFiredSignals.reset();
 
 	if( lastFiredSignals.any() )
@@ -2166,6 +2166,14 @@ void loadProfileChanges()
 		loadCommandsForCurrentLayers();
 		updateMenusForCurrentLayers();
 		updateHotspotArraysForCurrentLayers();
+	}
+
+	// Fire signals for any variables that have changed values
+	if( Profile::PropertyMapPtr aPropMap =
+			theProfileMap.find("Variables") )
+	{
+		for(int i = 0; i < aPropMap->size(); ++i)
+			gFiredSignals.set(InputMap::varSignalID(aPropMap->keys()[i]));
 	}
 }
 
