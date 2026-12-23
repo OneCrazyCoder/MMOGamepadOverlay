@@ -180,6 +180,7 @@ struct ZERO_INIT(GamepadData)
 	} gamepad[kMaxGamepadsEnumerated];
 
 	u8 pressThreshold[eAxis_Num];
+	bool xInputAvailable;
 	bool disconnectDetected;
 	bool doNotAutoSelectDInputDevices;
 	bool initialized;
@@ -378,6 +379,7 @@ LCleanup:
 
 static void pollXInputGamepad(int theGamepadID)
 {
+	DBG_ASSERT(sGamepadData.xInputAvailable);
 	DBG_ASSERT(theGamepadID >= 0 && theGamepadID < kMaxGamepadsEnumerated);
 	DBG_ASSERT(sGamepadData.gamepad[theGamepadID].xInputID > 0);
 	DBG_ASSERT(sGamepadData.gamepad[theGamepadID].xInputID <= XUSER_MAX_COUNT);
@@ -506,8 +508,11 @@ static void pollXInputGamepad(int theGamepadID)
 
 static u8 nextFreeXInputID()
 {
-	if( sGamepadData.deviceCountForXInput >= XUSER_MAX_COUNT )
+	if( !sGamepadData.xInputAvailable ||
+		sGamepadData.deviceCountForXInput >= XUSER_MAX_COUNT )
+	{
 		return 0;
+	}
 
 	const int prevXInputDeviceCount = sGamepadData.deviceCountForXInput;
 
@@ -538,6 +543,7 @@ static u8 nextFreeXInputID()
 
 static void addXInputGamepad(int theGamepadID)
 {
+	DBG_ASSERT(sGamepadData.xInputAvailable);
 	GamepadData::Gamepad& aGamepad = sGamepadData.gamepad[theGamepadID];
 
 	aGamepad.name = std::string("XInput Controller #") +
@@ -572,8 +578,6 @@ static void addGamepad(LPCDIDEVICEINSTANCE lpddi)
 	GamepadData::Gamepad& aGamepad = sGamepadData.gamepad[aNewGamepadID];
 	aGamepad.name = narrow(lpddi->tszInstanceName);
 
-	gamepadDebugPrint("Gamepad found: %s\n", aGamepad.name.c_str());
-
 	aGamepad.vendorID = eVendorID_Unknown;
 	for(int id = 1; id < eVendorID_Num; ++id)
 	{
@@ -584,12 +588,15 @@ static void addGamepad(LPCDIDEVICEINSTANCE lpddi)
 		}
 	}
 
-	if( isXInputDevice(&lpddi->guidProduct) )
+	if( sGamepadData.xInputAvailable && isXInputDevice(&lpddi->guidProduct) )
 	{
 		aGamepad.xInputID = nextFreeXInputID();
 		if( aGamepad.xInputID > 0 )
 		{
 			// Successfully identified this XInput controller
+			logInfo("Gamepad found: XInput Controller #%d - \"%s\"",
+				aGamepad.xInputID,
+				aGamepad.name.c_str());
 			addXInputGamepad(aNewGamepadID);
 		}
 
@@ -597,6 +604,9 @@ static void addGamepad(LPCDIDEVICEINSTANCE lpddi)
 		if( aGamepad.vendorID == eVendorID_Unknown )
 			aGamepad.vendorID = eVendorID_Microsoft;
 	}
+
+	if( !aGamepad.xInputID )
+		logInfo("Gamepad found: %s", aGamepad.name.c_str());
 
 	++sGamepadData.deviceCountForDInput;
 }
@@ -906,8 +916,8 @@ static EResult activateGamepad(int theGamepadID)
 	if( FAILED(hr) )
 	{
 		releaseGamepad(theGamepadID);
-		gamepadDebugPrint(
-			"Failed to create gamepad device %s\n",
+		logInfo(
+			"Failed to create gamepad device %s",
 			aGamepad.name.c_str());
 		return eResult_Fail;
 	}
@@ -916,8 +926,8 @@ static EResult activateGamepad(int theGamepadID)
 	if( FAILED(aGamepad.device->SetDataFormat(&c_dfDIJoystick)) )
 	{
 		releaseGamepad(theGamepadID);
-		gamepadDebugPrint(
-			"Failed to set data format for device %s\n",
+		logInfo(
+			"Failed to set data format for device %s",
 			aGamepad.name.c_str());
 		return eResult_Fail;
 	}
@@ -927,8 +937,8 @@ static EResult activateGamepad(int theGamepadID)
 				NULL, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND)) )
 	{
 		releaseGamepad(theGamepadID);
-		gamepadDebugPrint(
-			"Failed to set cooperative level for device %s\n",
+		logInfo(
+			"Failed to set cooperative level for device %s",
 			aGamepad.name.c_str());
 		return eResult_Fail;
 	}
@@ -944,8 +954,8 @@ static EResult activateGamepad(int theGamepadID)
 			DIPROP_BUFFERSIZE, &dipdw.diph)) )
 	{
 		releaseGamepad(theGamepadID);
-		gamepadDebugPrint(
-			"Failed to set up data buffer size for device %s\n",
+		logInfo(
+			"Failed to set up data buffer size for device %s",
 			aGamepad.name.c_str());
 		return eResult_Fail;
 	}
@@ -989,6 +999,27 @@ void init()
 
 	sGamepadData.initialized = true;
 
+	// Figure out if user has XInput 1.3 available before trying to use it.
+	// NOTE: In order for this to be useful, make sure that xinput1_3.dll is
+	// added  to the list of Delay Loaded DLL's in project settings.
+	// Otherwise the .dll will try to load on start-up and spit out an error if
+	// it is not found rather than making it an optional component.
+	// XBox controllers will still work without XInput, just not as nicely.
+	if( !sGamepadData.xInputAvailable )
+	{
+		HMODULE result = LoadLibraryEx(
+			L"xinput1_3.dll", NULL, LOAD_LIBRARY_AS_DATAFILE);
+		if( result != NULL )
+		{
+			FreeLibrary(result);
+			sGamepadData.xInputAvailable = true;
+		}
+		else
+		{
+			logInfo("xinput1_3.dll not found - falling back to DirectInput 8");
+		}
+	}
+
 	// Initialise DirectInput and enumerate gamepads
 	HRESULT hr = DirectInput8Create(
 		GetModuleHandle(NULL), DIRECTINPUT_VERSION,
@@ -1000,7 +1031,7 @@ void init()
 	{
 		// DirectInput not available
 		sGamepadData.hDirectInput8 = NULL;
-		gamepadDebugPrint("Failed to initialize DirectInput 8!\n");
+		logInfo("Failed to initialize DirectInput 8!");
 	}
 	else
 	{
@@ -1012,13 +1043,14 @@ void init()
 			enumDevicesCallback,
 			NULL, DIEDFL_ATTACHEDONLY);
 		if( FAILED(hr) )
-			gamepadDebugPrint("Error enumerating gamepads!\n");
+			logInfo("Error enumerating gamepads!");
 	}
 
 	if( sGamepadData.deviceCountForDInput == 0 )
 		gamepadDebugPrint("No DirectInput controllers found!\n");
 
-	if( sGamepadData.deviceCountForXInput < XUSER_MAX_COUNT )
+	if( sGamepadData.xInputAvailable &&
+		sGamepadData.deviceCountForXInput < XUSER_MAX_COUNT )
 	{
 		// Check for XInput controllers that don't have a DInput device
 		// associated with them, which can happen if user disables the
@@ -1193,8 +1225,8 @@ void update()
 				}
 				if( autoSelect )
 				{
-					gamepadDebugPrint(
-						"Auto-selecting %s as player controller!\n",
+					logInfo(
+						"Selecting \"%s\" as player controller!",
 						sGamepadData.gamepad[i].name.c_str());
 					if( selectGamepad(i) == eResult_Fail )
 						sGamepadData.disconnectDetected = true;
@@ -1272,7 +1304,8 @@ void setVibration(u16 theLowMotor, u16 theHighMotor)
 	if( !sGamepadData.initialized )
 		return;
 
-	if( sGamepadData.selectedGamepadID >= 0 &&
+	if( sGamepadData.xInputAvailable &&
+		sGamepadData.selectedGamepadID >= 0 &&
 		sGamepadData.selectedGamepadID < sGamepadData.deviceCountForDInput &&
 		sGamepadData.gamepad[sGamepadData.selectedGamepadID].xInputID > 0 &&
 		sGamepadData.gamepad[sGamepadData.selectedGamepadID].hasReceivedInput )
