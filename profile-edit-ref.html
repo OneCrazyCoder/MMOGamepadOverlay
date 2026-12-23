@@ -34,15 +34,14 @@
   <div class="stackedit__right">
     <div class="stackedit__html">
       <h1 id="mmo-gamepad-overlay---profile-editing-reference-manual">MMO Gamepad Overlay - Profile Editing Reference Manual</h1>
-<p>Starting MMO Gamepad Overlay and agreeing to the license agreement generates a <em>MMOGO_Core.ini</em> file in the same folder as the application was placed, which contains some default settings and is used to track what other profiles you have created and their names. You can edit this file and any other <em>.ini</em> files the app generates, or create your own, with any text editor.</p>
-<p>The list of profiles is at the top of <em>MMOGO_Core.ini</em>, along with an entry for specifying which one to load automatically (if any).</p>
-<p>Each profile <em>.ini</em> file can specify a “parent” Profile with a line like:</p>
+<p>Starting MMO Gamepad Overlay and agreeing to the license agreement generates a <em>MMOGO_Core.ini</em> file in the same folder as the application was placed, which contains some default settings and is used to track general information about created profiles and auto-load setting. You can edit this file and any other <em>.ini</em> files the app generates, or create your own, with any text editor.</p>
+<p>In addition to the core file, each created profile is made up of one or more <em>.ini</em> files. Each profile <em>.ini</em> file can specify a “parent” Profile with a line at the top like:</p>
 <pre><code>ParentProfile = MyBaseProfile
 </code></pre>
 <p>This system is intended to allow for having a “base” profile for a particular game, and then multiple profiles for different characters that use that same base for common settings. You can set up as long of a chain of parent profiles as you desire. The “Core” profile is always used as the ultimate parent of all profiles, and this does not need to be specified.</p>
 <p>Profile .ini files are read in order from parent to child, and any duplicate properties are overwritten as they are encountered. That means the specific profile you are loading will take priority over its parent base, which itself will take priority over any parent it has, and all other files will take priority over “Core”.</p>
 <p>All of this is set up automatically with the default example profiles generated on first launch.</p>
-<p>You can edit MMOGO_Core.ini yourself to add more profiles, or use the menu option File-&gt;Profile from within the application to do so with a GUI.</p>
+<p>You can create new <em>MMOGO_ProfileName.ini</em> files yourself from scratch and place them in the same folder as the application, or use File-&gt;Profile from within the application to create new profiles.</p>
 <h2 id="profile-customization">Profile customization</h2>
 <p>Each profile .ini text file contains a list of <strong>Properties</strong>. Each property is identified by a property <em>section</em> and a <em>property name</em> with an associated <em>property value</em>.</p>
 <p>If the same <em>section</em>+<em>property name</em> is encountered more than once, the most recent one will override any previous ones (which is what allows for profiles to override properties of their parent/core profile). However, the same <em>property name</em> can be used in more than one <em>section</em> and will be considered a different property. There is also a special unnamed “root” section at the top of each file before the first section label is encountered, where certain special properties like the aforementioned <code>ParentProfile</code> property go.</p>
@@ -63,9 +62,17 @@
 <span class="token comment">;PropertyName1 = Property Value 1 - commented out</span>
 <span class="token constant">PropertyName2</span> <span class="token attr-value"><span class="token punctuation">=</span> Property Value 2</span>
 </code></pre>
-<p><em>NOTE: Comments are only supported by placing <code>#</code> and <code>;</code> at the <strong>beginning</strong> of a line. You can NOT add comments at the end of a line - it will instead be considered part of the Property Value. Also, spaces are allowed in property names, but they are ignored, as are differences is casing (i.e. <code>Property Name 1</code> is treated as the same as <code>PROPERTYNAME1</code>).</em></p>
+<p>Note that comments are only supported by placing <code>#</code> and <code>;</code> at the <strong>beginning</strong> of a line. You can NOT add comments at the end of a line - it will instead be considered part of the Property Value.</p>
+<p>Also note that spaces are allowed in property names, but they are ignored, as are differences is casing (i.e. <code>Property Name 1</code> is treated as the same as <code>PROPERTYNAME1</code>).</p>
+<p><em>Pro tip: Properties and such can span multiple lines by having the next line start with a space or tab before the rest of it. The line breaks and indent spaces will be replaced with just a single space. For example:</em></p>
+<pre class=" language-ini"><code class="prism  language-ini"><span class="token selector">[SectionName1]</span>
+<span class="token constant">PropertyName1</span> <span class="token attr-value"><span class="token punctuation">=</span> This is a valid</span>
+    multi-line
+    property value
+</code></pre>
+<p><em>Will assign the value <code>This is a valid multi-line property value</code> to PropertyName1.</em></p>
 <h2 id="scheme-section">[Scheme] Section</h2>
-<p>This is the main section for determining how gamepad input is translated into keyboard and mouse input. With a couple of special exceptions, each <em>property name</em> in this section represents a gamepad button (and optionally an action associated with that button like <em>press</em>, <em>tap</em>, <em>release</em>, etc), and each <em>property value</em> represents a <strong>Command</strong> for the application to execute when that button is used.</p>
+<p>This is the main section for determining how gamepad input is translated into keyboard and mouse input. With a few special exceptions, each <em>property name</em> in this section represents a gamepad button (and optionally an action associated with that button like <em>press</em>, <em>tap</em>, <em>release</em>, etc), and each <em>property value</em> represents a <strong>Command</strong> for the application to execute when that button is used.</p>
 <p>Commands are usually input to send to the game, such as keyboard keys, mouse buttons, and mouse movement. For example, to assign R2 to act as the right mouse button, you could include:</p>
 <pre class=" language-ini"><code class="prism  language-ini"><span class="token selector">[Scheme]</span>
 <span class="token constant">R2</span> <span class="token attr-value"><span class="token punctuation">=</span> RMB</span>
@@ -974,9 +981,9 @@ Tap L2 <span class="token attr-value"><span class="token punctuation">=</span> R
 <h3 id="layer-buttonswap-property">Layer ButtonSwap= property</h3>
 <p>This property allows swapping your button assignments around without having to go through your entire profile and change every instance of one button to be another. For a global change, add this to <code>[Scheme]</code> like so:</p>
 <pre class=" language-ini"><code class="prism  language-ini"><span class="token selector">[Scheme]</span>
-<span class="token constant">ButtonSwap</span> <span class="token attr-value"><span class="token punctuation">=</span> Circle with Triangle, PS-X with Square</span>
+<span class="token constant">ButtonSwap</span> <span class="token attr-value"><span class="token punctuation">=</span> Circle with Triangle, Cross with Square</span>
 </code></pre>
-<p>This will make all commands assigned to Circle be assigned to Triangle instead, and vice versa, and then the same for PS-X and Square.</p>
+<p>This will make all commands assigned to Circle be assigned to Triangle instead, and vice versa, and then the same for Cross and Square.</p>
 <p>You could have this swap activate via a variable, thus supporting multiple control layouts with something like:</p>
 <pre class=" language-ini"><code class="prism  language-ini"><span class="token selector">[Scheme]</span>
 <span class="token constant">ButtonSwap</span> <span class="token attr-value"><span class="token punctuation">=</span> ${ButtonMap = 2 ? Circle with Triangle : None}</span>

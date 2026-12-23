@@ -274,33 +274,29 @@ static void parseINI(
 	}
 
 	// Prepare input buffer
-	// +1 on size is to accommodate an extra newline character when
-	// reach end of file
-	char aBuffer[kINIFileBufferSize+1];
+	// +4 on size is to accommodate extra dummy newline characters when
+	// reach end of file to make sure final line is processed
+	char aBuffer[kINIFileBufferSize+4];
 	std::streamsize aBufferSize = kINIFileBufferSize;
-	std::string aNewSection;
+	std::string aNewLine;
+	std::string aLine;
 	std::string aSection;
-	std::string aKey;
-	std::string aValue;
-
-	enum
-	{
-		ePIState_Whitespace,
-		ePIState_Section,
-		ePIState_Key,
-		ePIState_Value,
-		ePIState_Comment,
-	} aState = ePIState_Whitespace;
+	char anEOLPairFirstChar = 0;
+	bool lineEndReached = false;
+	bool indentReached = false;
 
 	while(aFile.good())
 	{
 		// Read next chunk from file
 		aFile.read(aBuffer, aBufferSize);
 		if( aFile.eof() || aFile.gcount() < aBufferSize )
-		{// Put eol at end of file in case there wasn't one already
-			aBufferSize = aFile.gcount() + 1;
-			aBuffer[aBufferSize-1] = '\n';
+		{// Put dummy eol chars at end of file to parse last line correctly
+			aBufferSize = aFile.gcount() + 4;
 			DBG_ASSERT(aBufferSize <= ARRAYSIZE(aBuffer));
+			aBuffer[aBufferSize-4] = '\r';
+			aBuffer[aBufferSize-3] = '\n';
+			aBuffer[aBufferSize-2] = '\r';
+			aBuffer[aBufferSize-1] = '\n';
 		}
 		else if( aFile.bad() )
 		{
@@ -310,99 +306,105 @@ static void parseINI(
 		}
 
 		for(int i = 0; i < aBufferSize; ++i)
-		{// Step through buffer character-by-character
+		{// Step through buffer character-by-character and collect lines
 			const char c = aBuffer[i];
-			switch(aState)
-			{
-			case ePIState_Whitespace:
-				// Look for a section, key, or comment
-				if( c == '[' )
-				{
-					if( theParseMode == eParseMode_Header )
-					{// Stop parsing once hit [ in this mode
-						aFile.close();
-						return;
-					}
-					aState = ePIState_Section;
-					aNewSection.clear();
-				}
-				else if( c == '#' || c == ';' )
-				{
-					aState = ePIState_Comment;
-				}
-				else if( u8(c) > ' ' )
-				{
-					if( theParseMode == eParseMode_Sections &&
-						aSection.empty() )
-					{// Treat anything before first section as a comment
-						aState = ePIState_Comment;
+
+			// Multiple lines are merged into one if the follow-up lines are
+			// immediately after and indented by at least one leading space/tab
+			if( u8(c) > ' ' )
+			{// Normal character encountered
+				if( lineEndReached && !aNewLine.empty() )
+				{// Have a full line already queued, but may be multi-line
+					if( indentReached )
+					{// Start of indented line following last parsed - merge in!
+						indentReached = false;
+						// Line break + indent becomes single space
+						aNewLine.push_back(' ');
 					}
 					else
-					{
-						aState = ePIState_Key;
-						aKey.clear();
-						aKey.push_back(c);
+					{// New character at start of line - brand new line!
+						aNewLine.swap(aLine);
+						DBG_ASSERT(aNewLine.empty());
 					}
 				}
-				break;
-
-			case ePIState_Section:
-				// Look for end of line after ']' to end section
-				switch(c)
-				{
-				case '\r': case '\n': case '\0':
-					aNewSection = trim(aNewSection);
-					if( aNewSection.size() > 1 &&
-						aNewSection[aNewSection.size()-1] == ']' )
-					{
-						aNewSection.resize(aNewSection.size()-1);
-						aSection.swap(aNewSection);
-					}
-					aState = ePIState_Whitespace;
-					break;
-				default:
-					aNewSection.push_back(c);
-				}
-				break;
-
-			case ePIState_Key:
-				// Look for '=' to end key
-				if( c == '=' )
-				{// Switch from parsing key to value
-					aKey = trim(aKey);
-					aState = ePIState_Value;
-					aValue.clear();
-				}
-				else if( c == '\r' || c == '\n' || c == '\0' )
-				{// Abort - invalid key
-					aState = ePIState_Whitespace;
-				}
-				else
-				{
-					aKey.push_back(c);
-				}
-				break;
-
-			case ePIState_Value:
-				// Look for eol to end value
-				if( c == '\r' || c == '\n' || c == '\0' )
-				{// Value string complete, time to process it!
-					aValue = trim(aValue);
-					theCallbackFunc(aSection, aKey, aValue, theUserData);
-					aState = ePIState_Whitespace;
-				}
-				else
-				{
-					aValue.push_back(c);
-				}
-				break;
-
-			case ePIState_Comment:
-				// Look for eol to end comment
-				if( c == '\r' || c == '\n' || c == '\0' )
-					aState = ePIState_Whitespace;
-				break;
+				anEOLPairFirstChar = 0;
+				lineEndReached = false;
+				aNewLine.push_back(c);
 			}
+			else if( c == '\r' || c == '\n' || c == '\0' )
+			{// End of line encountered
+				if( anEOLPairFirstChar && anEOLPairFirstChar != c )
+				{// Just the second part of \r\n - ignore it
+					anEOLPairFirstChar = 0;
+					continue;
+				}
+				// Note we've reached end of line (don't add newline char)
+				aNewLine = trim(aNewLine);
+				anEOLPairFirstChar = c;
+				if( lineEndReached && !aNewLine.empty() )
+				{// Blank line - can't merge, so process read line
+					indentReached = false;
+					lineEndReached = false;
+					aNewLine.swap(aLine);
+					DBG_ASSERT(aNewLine.empty());
+				}
+				else
+				{
+					lineEndReached = true;
+				}
+			}
+			else if( lineEndReached && !aNewLine.empty() )
+			{// Indent at start of next line encountered
+				indentReached = true;
+				anEOLPairFirstChar = 0;
+			}
+			else
+			{// Whitespace as part of line
+				aNewLine.push_back(c);
+				anEOLPairFirstChar = 0;
+				lineEndReached = false;
+			}
+
+			if( aLine.empty() )
+				continue;
+
+			if( aLine[0] == '[' &&
+				aLine[aLine.size()-1] == ']' &&
+				aLine.size() >= 3 )
+			{// Section label
+				if( theParseMode == eParseMode_Header )
+				{// Stop parsing once found a named section in this mode
+					aFile.close();
+					return;
+				}
+				aSection = aLine.substr(1, aLine.size()-2);
+				aLine.clear();
+				continue;
+			}
+
+			if( aLine[0] == '#' || aLine[0] == ';' )
+			{// Comment
+				aLine.clear();
+				continue;
+			}
+
+			const std::string::size_type aPos = aLine.find('=');
+			if( aPos != std::string::npos && aPos != 0 )
+			{// Key-value pair
+				theCallbackFunc(aSection,
+					trim(aLine.substr(0, aPos)),
+					trim(aLine.substr(aPos+1)),
+					theUserData);
+			}
+			else
+			{// Unknown text
+				logInfo("Unknown line in '%s': \"%s\"",
+					getFileName(theFilePath).c_str(),
+					aLine.c_str());
+			}
+
+			// If none of above was an unidentifiable line and ignored
+			aLine.clear();
 		}
 	}
 
@@ -448,50 +450,52 @@ static void setPropertyInINI(
 	}
 
 	// Prepare buffer
-	// +1 on size is to accommodate an extra newline character when
-	// reach end of file for simpler parsing code
-	char aBuffer[kINIFileBufferSize+1];
+	// +4 on size is to accommodate extra dummy newline characters when
+	// reaching end of file to make sure final line is processed
+	char aBuffer[kINIFileBufferSize+4];
 	std::streamsize aBufferSize = kINIFileBufferSize;
-	std::string aCheckStr;
+
+	std::string aNewLine;
+	std::string aLine;
 	const std::string& aCmpSection = condense(theSection);
 	const std::string& aCmpKey = condense(theKey);
 
-	enum
-	{
-		eSKVState_FindSection,
-		eSKVState_CheckSection,
-		eSKVState_SkipSectionLine,
-		eSKVState_FindKey,
-		eSKVState_CheckKey,
-		eSKVState_FinishKeyLine,
-		eSKVState_SkipKeyLine,
-		eSKVState_ValueLine,
-		eSKVState_Finished,
-	} aState = eSKVState_FindSection;
+	char anEOLPairFirstChar = 0;
+	bool lineEndReached = false;
+	bool indentReached = false;
+	bool isInTargetSection = theSection.empty();
+	bool parsingIsFinished = false;
 
-	// Parse the INI file to find start and end of segment to replace
+	// Track original file positions for assembled logical lines
 	const std::fstream::pos_type kInvalidFilePos = -1;
+
 	std::fstream::pos_type aReplaceStartPos = kInvalidFilePos;
 	std::fstream::pos_type aReplaceEndPos = kInvalidFilePos;
 	std::fstream::pos_type anEndOfValidSection = kInvalidFilePos;
 	std::fstream::pos_type aCurrFilePos = aFile.tellg();
+	std::fstream::pos_type aNextFilePos = aCurrFilePos;
 	std::fstream::pos_type aValidFileCharsEnd = kInvalidFilePos;
+	std::fstream::pos_type aNewLineStartPos = aCurrFilePos;
+	std::fstream::pos_type aNewLineEndPos = kInvalidFilePos;
+	std::fstream::pos_type aLineStartPos = kInvalidFilePos;
+	std::fstream::pos_type aLineEndPos = kInvalidFilePos;
 
 	if( theSection.empty() )
-	{
-		aState = eSKVState_FindKey;
 		anEndOfValidSection = 0;
-	}
 
-	while(aFile.good() && aState != eSKVState_Finished)
+	// Parse the INI file to find start and end of segment to replace
+	while(aFile.good() && !parsingIsFinished)
 	{
 		// Read next chunk from file
 		aFile.read(aBuffer, aBufferSize);
 		if( aFile.eof() || aFile.gcount() < aBufferSize )
-		{// Put eol at end of file in case there wasn't one already
-			aBufferSize = aFile.gcount() + 1;
-			aBuffer[aBufferSize-1] = '\n';
+		{// Put dummy eol chars at end of file to process final line
+			aBufferSize = aFile.gcount() + 4;
 			DBG_ASSERT(aBufferSize <= ARRAYSIZE(aBuffer));
+			aBuffer[aBufferSize-4] = '\r';
+			aBuffer[aBufferSize-3] = '\n';
+			aBuffer[aBufferSize-2] = '\r';
+			aBuffer[aBufferSize-1] = '\n';
 		}
 		else if( aFile.bad() )
 		{
@@ -505,127 +509,125 @@ static void setPropertyInINI(
 			return;
 		}
 
-		for(int i = 0; i < aBufferSize && aState != eSKVState_Finished; ++i)
-		{// Step through buffer character-by-character
+		for(int i = 0; i < aBufferSize && !parsingIsFinished; ++i)
+		{
+			aCurrFilePos = aNextFilePos;
+			aNextFilePos += std::fstream::off_type(1);
 			const char c = aBuffer[i];
-			switch(aState)
-			{
-			case eSKVState_FindSection:
-				// Look for a section
-				if( c == '[' )
-				{
-					aState = eSKVState_CheckSection;
-					aCheckStr.clear();
-				}
-				else if( u8(c) > ' ' )
-				{
-					aState = eSKVState_SkipSectionLine;
-				}
-				break;
 
-			case eSKVState_CheckSection:
-				// Look for endline after ']' to end section
-				switch(c)
-				{
-				case '\r': case '\n': case '\0':
-					aState = eSKVState_FindSection;
-					aCheckStr = condense(aCheckStr);
-					if( aCheckStr.size() > 1 &&
-						aCheckStr[aCheckStr.size()-1] == ']' )
-					{
-						aCheckStr.resize(aCheckStr.size()-1);
-						if( aCheckStr == aCmpSection )
-						{
-							aState = eSKVState_FindKey;
-							anEndOfValidSection = aCurrFilePos;
-						}
-						else if( aCmpSection.empty() )
-						{
-							aState = eSKVState_Finished;
-						}
-					}
-					break;
-				default:
-					aCheckStr.push_back(c);
-					break;
-				}
-				break;
-
-			case eSKVState_SkipSectionLine:
-				// Look for end of line than resume section search
-				if( c == '\r' || c == '\n' || c == '\0' )
-					aState = eSKVState_FindSection;
-				break;
-
-			case eSKVState_FindKey:
-				// Look for start of a key
-				if( c == '[' )
-				{
-					aState = eSKVState_CheckSection;
-					aCheckStr.clear();
-				}
-				else if( c == '#' || c == ';' )
-				{
-					aState = eSKVState_SkipKeyLine;
-				}
-				else if( u8(c) > ' ' )
-				{
-					aState = eSKVState_CheckKey;
-					aCheckStr.clear();
-					aCheckStr.push_back(c);
-				}
-				break;
-
-			case eSKVState_CheckKey:
-				// Look for '=' to end key
-				if( c == '=' )
-				{// End of the key - check if this is the one being looked for
-					if( condense(aCheckStr) == aCmpKey )
-					{// Found starting position to replace with new characters!
-						aReplaceStartPos = aCurrFilePos;
-						aReplaceStartPos += std::fstream::off_type(1);
-						aState = eSKVState_ValueLine;
+			if( u8(c) > ' ' )
+			{// Normal character encountered
+				if( lineEndReached && !aNewLine.empty() )
+				{// Have a full line already queued, but may be multi-line
+					if( indentReached )
+					{// Start of indented line following last parsed - merge in!
+						indentReached = false;
+						aNewLine.push_back(' ');
+						aNewLineEndPos = kInvalidFilePos;
 					}
 					else
-					{// Not the right key, but could be last key of section
-						aState = eSKVState_FinishKeyLine;
+					{// New character at start of line - brand new line!
+						aNewLine.swap(aLine);
+						DBG_ASSERT(aNewLine.empty());
+						DBG_ASSERT(aNewLineStartPos != kInvalidFilePos);
+						DBG_ASSERT(aNewLineEndPos != kInvalidFilePos);
+						aLineStartPos = aNewLineStartPos;
+						aLineEndPos = aNewLineEndPos;
+						aNewLineStartPos = kInvalidFilePos;
+						aNewLineEndPos = kInvalidFilePos;
 					}
 				}
-				else if( c == '\r' || c == '\n' || c == '\0' )
-				{// Abort - invalid key
-					aState = eSKVState_FindKey;
+				if( aNewLineStartPos == kInvalidFilePos )
+					aNewLineStartPos = aCurrFilePos;
+				anEOLPairFirstChar = 0;
+				lineEndReached = false;
+				aNewLine.push_back(c);
+			}
+			else if( c == '\r' || c == '\n' || c == '\0' )
+			{// End of line encountered
+				if( anEOLPairFirstChar && anEOLPairFirstChar != c )
+				{// Just the second part of \r\n - ignore it
+					anEOLPairFirstChar = 0;
+					continue;
+				}
+				// Note we've reached end of line (don't add newline char)
+				aNewLine = trim(aNewLine);
+				anEOLPairFirstChar = c;
+				if( lineEndReached && !aNewLine.empty() )
+				{// Blank line - can't merge, so process read line
+					indentReached = false;
+					lineEndReached = false;
+					aNewLine.swap(aLine);
+					DBG_ASSERT(aNewLine.empty());
+					DBG_ASSERT(aNewLineStartPos != kInvalidFilePos);
+					DBG_ASSERT(aNewLineEndPos != kInvalidFilePos);
+					aLineStartPos = aNewLineStartPos;
+					aLineEndPos = aNewLineEndPos;
+					aNewLineStartPos = kInvalidFilePos;
+					aNewLineEndPos = kInvalidFilePos;
 				}
 				else
 				{
-					aCheckStr.push_back(c);
+					lineEndReached = true;
+					aNewLineEndPos = aCurrFilePos;
 				}
-				break;
-
-			case eSKVState_FinishKeyLine:
-				// Continue to end of line then resume key search
-				if( c == '\r' || c == '\n' || c == '\0' )
-				{
-					aState = eSKVState_FindKey;
-					anEndOfValidSection = aCurrFilePos;
-				}
-				break;
-
-			case eSKVState_SkipKeyLine:
-				// Look for end of line then resume key search
-				if( c == '\r' || c == '\n' || c == '\0' )
-					aState = eSKVState_FindKey;
-				break;
-
-			case eSKVState_ValueLine:
-				// Look for eol to end section to replace
-				if( c == '\r' || c == '\n' || c == '\0' )
-				{
-					aReplaceEndPos = aCurrFilePos;
-					aState = eSKVState_Finished;
-				}
-				break;
 			}
-			aCurrFilePos += std::fstream::off_type(1);
+			else if( lineEndReached && !aNewLine.empty() )
+			{// Indent at start of next line encountered
+				indentReached = true;
+				anEOLPairFirstChar = 0;
+			}
+			else
+			{// Whitespace as part of line
+				aNewLine.push_back(c);
+				anEOLPairFirstChar = 0;
+				lineEndReached = false;
+				if( aNewLineStartPos == kInvalidFilePos )
+					aNewLineStartPos = aCurrFilePos;
+			}
+
+			if( aLine.empty() )
+				continue;
+
+			if( aLine[0] == '[' &&
+				aLine[aLine.size()-1] == ']' &&
+				aLine.size() >= 3 )
+			{// Section label
+				const std::string& aSection =
+					condense(aLine.substr(1, aLine.size()-2));
+				if( aSection == aCmpSection )
+				{
+					isInTargetSection = true;
+					anEndOfValidSection = aLineEndPos;
+				}
+				else
+				{
+					isInTargetSection = false;
+					if( aCmpSection.empty() )
+						parsingIsFinished = true;
+				}
+			}
+			else if( isInTargetSection && aLine[0] != '#' && aLine[0] != ';' )
+			{// Potential key-value pair
+				const std::string::size_type aPos = aLine.find('=');
+
+				if( aPos != std::string::npos && aPos != 0 )
+				{
+					if( condense(aLine.substr(0, aPos)) == aCmpKey )
+					{// Found the property to replace
+						aReplaceStartPos = aLineStartPos +
+							std::fstream::off_type(aPos + 1);
+						aReplaceEndPos = aLineEndPos;
+						parsingIsFinished = true;
+					}
+					else
+					{// Another property in the target section
+						anEndOfValidSection = aLineEndPos;
+					}
+				}
+			}
+
+			aLine.clear();
 		}
 	}
 
