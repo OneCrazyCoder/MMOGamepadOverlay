@@ -21,15 +21,16 @@ struct ZERO_INIT(ProfileSelectResult)
 	int selectedIndex;
 	bool orderChanged;
 	bool autoLoadRequested;
+	bool showParentProfilesRequested;
 	bool editProfileRequested;
 	bool deleteProfileRequested;
 	bool cancelled;
 };
 ProfileSelectResult profileSelect(
-	std::vector<std::string>& theLoadableProfiles,
+	std::vector< std::pair<std::string, bool> >& theLoadableProfiles,
 	const std::vector<std::string>& theTemplateProfiles,
-	int theDefaultSelection, int theCurrentProfileID,
-	bool wantsAutoLoad, bool firstRun);
+	int theDefaultSelection,
+	bool wantsAutoLoad, bool firstRun, bool showParentProfiles);
 void profileEdit(const std::vector<std::string>& theFileList, bool firstRun);
 
 struct ZERO_INIT(CharacterSelectResult)

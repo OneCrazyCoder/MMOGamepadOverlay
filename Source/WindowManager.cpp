@@ -1360,9 +1360,7 @@ void update()
 		}
 
 		// Don't update window contents while fading out
-		const bool allowRedraw =
-			aWindow.fadeState != eFadeState_FadeOutDelay &&
-			aWindow.fadeState != eFadeState_FadingOut;
+		const bool allowRedraw = aWindow.fadeState != eFadeState_FadingOut;
 
 		// Check for possible update to window layout
 		if( !aWindow.layoutReady && allowRedraw )

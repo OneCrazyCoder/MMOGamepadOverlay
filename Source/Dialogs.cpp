@@ -56,25 +56,22 @@ struct MsgBoxData
 
 struct ProfileSelectDialogData
 {
-	std::vector<std::string>& loadableProfiles;
+	std::vector< std::pair<std::string, bool> >& loadableProfiles;
 	const std::vector<std::string>& templateProfiles;
 	ProfileSelectResult& result;
-	int loadedProfileIdx;
 	bool initialProfile;
 	bool allowCreate;
 
 	ProfileSelectDialogData(
-		std::vector<std::string>& loadable,
+		std::vector< std::pair<std::string, bool> >& loadable,
 		const std::vector<std::string>& templates,
 		ProfileSelectResult& res,
-		int loadedProfileIdx,
 		bool initialProfile,
 		bool allowCreate)
 		:
 		loadableProfiles(loadable),
 		templateProfiles(templates),
 		result(res),
-		loadedProfileIdx(loadedProfileIdx),
 		initialProfile(initialProfile),
 		allowCreate(allowCreate)
 		{}
@@ -127,6 +124,35 @@ static void setDialogFocus(HWND hdlg, int theID)
 }
 
 
+static void setControlEnabled(HWND hDlg, HWND hCtrl, bool enabled)
+{
+	if( enabled )
+	{
+		EnableWindow(hCtrl, TRUE);
+	}
+	else
+	{
+		if( GetFocus() == hCtrl )
+		{
+			HWND hNext = GetNextDlgTabItem(hDlg, hCtrl, FALSE);
+
+			if( hNext && hNext != hCtrl )
+				SetFocus(hNext);
+			else
+				SetFocus(hDlg);
+		}
+
+		EnableWindow(hCtrl, FALSE);
+	}
+}
+
+
+static inline void setControlEnabled(HWND hDlg, int theControlID, bool enabled)
+{
+	setControlEnabled(hDlg, GetDlgItem(hDlg, theControlID), enabled);
+}
+
+
 static INT_PTR CALLBACK defaultDialogProc(
 	HWND, UINT theMessage, WPARAM, LPARAM)
 {
@@ -156,32 +182,56 @@ static void updateProfileList(
 	// Get current selection to restore later
 	if( theDefaultSelectedIdx < 0 )
 	{
-		theDefaultSelectedIdx = dropTo<int>(
-			SendMessage(hListBox, LB_GETCURSEL, 0, 0));
+		const LRESULT aLBIdx = SendMessage(hListBox, LB_GETCURSEL, 0, 0);
+		if( aLBIdx != LB_ERR )
+		{
+			theDefaultSelectedIdx = int(SendMessage(
+				hListBox, LB_GETITEMDATA, (WPARAM)aLBIdx, 0));
+		}
 	}
 
 	// Clear the existing content of the list box
 	SendMessage(hListBox, LB_RESETCONTENT, 0, 0);
+	SendMessage(hListBox, WM_SETREDRAW, FALSE, 0);
 
-	// Determine which string vector to use for new list
-	const std::vector<std::string>* aStrVec =
-		theData->result.newName.empty()
-			? &theData->loadableProfiles
-			: &theData->templateProfiles;
-
-	// Add new items to the list box
-	for(size_t i = 0; i < aStrVec->size(); ++i)
-	{
-		const std::wstring& aWStr = widen((*aStrVec)[i]);
-		SendMessage(hListBox, LB_ADDSTRING, 0, (LPARAM)(aWStr.c_str()));
+	if( theData->result.newName.empty() )
+	{// Add list of profiles to load
+		for(int i = 0, end = intSize(theData->loadableProfiles.size());
+			i < end; ++i)
+		{
+			if( !theData->result.showParentProfilesRequested &&
+				theData->loadableProfiles[i].second )
+			{ continue; }
+			const std::wstring& aWStr =
+				widen(theData->loadableProfiles[i].first);
+			LRESULT index =
+				SendMessage(hListBox, LB_ADDSTRING, 0, (LPARAM)(aWStr.c_str()));
+			SendMessage(hListBox, LB_SETITEMDATA, (WPARAM)index, (LPARAM)i);
+			if( i == theDefaultSelectedIdx )
+				SendMessage(hListBox, LB_SETCURSEL, (WPARAM)index, 0);
+		}
+	}
+	else
+	{// Add list of templates to create from
+		for(int i = 0, end = intSize(theData->templateProfiles.size());
+			i < end; ++i)
+		{
+			const std::wstring& aWStr = widen(theData->templateProfiles[i]);
+			LRESULT index =
+				SendMessage(hListBox, LB_ADDSTRING, 0, (LPARAM)(aWStr.c_str()));
+			SendMessage(hListBox, LB_SETITEMDATA, (WPARAM)index, (LPARAM)i);
+			if( i == theDefaultSelectedIdx )
+				SendMessage(hListBox, LB_SETCURSEL, (WPARAM)index, 0);
+		}
 	}
 
-	// Restore initially selected item (or closest possible)
-	if( theDefaultSelectedIdx >= intSize(aStrVec->size()) )
-		theDefaultSelectedIdx = intSize(aStrVec->size()) - 1;
-	if( theDefaultSelectedIdx < 0 && !aStrVec->empty() )
-		theDefaultSelectedIdx = 0;
-	SendMessage(hListBox, LB_SETCURSEL, theDefaultSelectedIdx, 0);
+	if( SendMessage(hListBox, LB_GETCURSEL, 0, 0) == LB_ERR )
+	{// Force select closest thing can find if didn't select anything yet
+		LRESULT aCount = SendMessage(hListBox, LB_GETCOUNT, 0, 0);
+		theDefaultSelectedIdx = clamp(theDefaultSelectedIdx, 0, aCount-1);
+		SendMessage(hListBox, LB_SETCURSEL, (WPARAM)theDefaultSelectedIdx, 0);
+	}
+	SendMessage(hListBox, WM_SETREDRAW, TRUE, 0);
 }
 
 
@@ -200,6 +250,10 @@ static void updateProfileSelectDialogState(
 	// Get relevant controls
 	HWND hListBox = GetDlgItem(theDialog, IDC_LIST_ITEMS);
 	DBG_ASSERT(hListBox);
+
+	HWND hShowAllCheckbox =
+		GetDlgItem(theDialog, IDC_CHECK_ALL);
+	DBG_ASSERT(hShowAllCheckbox);
 
 	HWND hMoveUpButton =
 		GetDlgItem(theDialog, IDC_BUTTON_MOVE_UP);
@@ -222,30 +276,34 @@ static void updateProfileSelectDialogState(
 	DBG_ASSERT(hProfileName);
 
 	// Set profile re-ordering button enabled states
-	const int aSelectedIdx = dropTo<int>(
-		SendMessage(hListBox, LB_GETCURSEL, 0, 0));
-	const int aProfileCount =
-		intSize(theData->loadableProfiles.size());
 	if( isCreateMode )
 	{
+		ShowWindow(hShowAllCheckbox, SW_HIDE);
 		ShowWindow(hMoveUpButton, SW_HIDE);
 		ShowWindow(hMoveDownButton, SW_HIDE);
 		ShowWindow(hDeleteButton, SW_HIDE);
 	}
 	else
 	{
+		ShowWindow(hShowAllCheckbox, SW_SHOWNOACTIVATE);
 		ShowWindow(hMoveUpButton, SW_SHOWNOACTIVATE);
 		ShowWindow(hMoveDownButton, SW_SHOWNOACTIVATE);
 		ShowWindow(hDeleteButton, SW_SHOWNOACTIVATE);
-		EnableWindow(hMoveUpButton, aSelectedIdx > 0);
-		EnableWindow(hMoveDownButton, aSelectedIdx < aProfileCount - 1);
+
+		const int aLBCount = int(SendMessage(hListBox, LB_GETCOUNT, 0, 0));
+		const LRESULT aLBIdx = SendMessage(hListBox, LB_GETCURSEL, 0, 0);
+		const int aProfileIdx = dropTo<int>(
+			SendMessage(hListBox, LB_GETITEMDATA, (WPARAM)aLBIdx, 0));
+		setControlEnabled(theDialog, hMoveUpButton, aLBIdx > 0);
+		setControlEnabled(theDialog, hMoveDownButton, aLBIdx < aLBCount - 1);
+		setControlEnabled(theDialog, hDeleteButton,
+			!theData->loadableProfiles[aProfileIdx].second);
 	}
 
 	// Edit button only valid in normal profile-selection mode and
 	// with game window being a normal window so won't interfere with notepad
-	EnableWindow(hEditButton,
-		!isCreateMode &&
-		IsWindowEnabled(hProfileName));
+	setControlEnabled(theDialog, hEditButton,
+		!isCreateMode && IsWindowEnabled(hProfileName));
 
 	// Update prompt text
 	SetDlgItemText(
@@ -282,11 +340,15 @@ static INT_PTR CALLBACK profileSelectProc(
 		// Set initial value of auto-load checkbox
 		CheckDlgButton(theDialog, IDC_CHECK_AUTOLOAD,
 			theData->result.autoLoadRequested);
+		// Set initial value of show all checkbox
+		CheckDlgButton(theDialog, IDC_CHECK_ALL,
+			theData->result.showParentProfilesRequested);
 		if( !theData->allowCreate )
 		{// Disable new profile name entry field
 			SetDlgItemText(theDialog, IDC_EDIT_PROFILE_NAME,
 				L"Can't edit due to game window mode");
-			EnableWindow(GetDlgItem(theDialog, IDC_EDIT_PROFILE_NAME), false);
+			setControlEnabled(
+				theDialog, IDC_EDIT_PROFILE_NAME, false);
 		}
 		else
 		{// Add prompt for how to create a new profile
@@ -314,12 +376,13 @@ static INT_PTR CALLBACK profileSelectProc(
 				// Add selected item from the list box to result
 				HWND hListBox = GetDlgItem(theDialog, IDC_LIST_ITEMS);
 				DBG_ASSERT(hListBox);
-				theData->result.selectedIndex = max(0, dropTo<int>(
-					SendMessage(hListBox, LB_GETCURSEL, 0, 0)));
-				// Add auto-load checkbox status to result
-				theData->result.autoLoadRequested =
-					(IsDlgButtonChecked(theDialog, IDC_CHECK_AUTOLOAD)
-						== BST_CHECKED);
+				const LRESULT aLBIdx =
+					SendMessage(hListBox, LB_GETCURSEL, 0, 0);
+				if( aLBIdx != LB_ERR )
+				{
+					theData->result.selectedIndex = int(SendMessage(
+						hListBox, LB_GETITEMDATA, (WPARAM)aLBIdx, 0));
+				}
 				// Flag if want to edit/delete instead of load profile
 				theData->result.editProfileRequested =
 					LOWORD(wParam) == IDC_BUTTON_EDIT;
@@ -373,21 +436,43 @@ static INT_PTR CALLBACK profileSelectProc(
 		case IDC_BUTTON_MOVE_DOWN:
 			if( HIWORD(wParam) == BN_CLICKED )
 			{
-				const int aSelectedIdx = dropTo<int>(
-					SendMessage(GetDlgItem(theDialog, IDC_LIST_ITEMS),
-					LB_GETCURSEL, 0, 0));
-				const int aNewPos = aSelectedIdx +
+				HWND hListBox = GetDlgItem(theDialog, IDC_LIST_ITEMS);
+				const int aSelectedLBIdx = dropTo<int>(
+					SendMessage(hListBox, LB_GETCURSEL, 0, 0));
+				const int aTargetLBIdx = aSelectedLBIdx +
 					((LOWORD(wParam) == IDC_BUTTON_MOVE_UP) ? -1 : 1);
-				DBG_ASSERT(size_t(aNewPos) < theData->loadableProfiles.size());
+
+				const int aSelectedProfileIdx = dropTo<int>(
+					SendMessage(hListBox, LB_GETITEMDATA,
+						(WPARAM)aSelectedLBIdx, 0));
+				const int aTargetProfileIdx = dropTo<int>(
+					SendMessage(hListBox, LB_GETITEMDATA,
+						(WPARAM)aTargetLBIdx, 0));
 				std::swap(
-					theData->loadableProfiles[aSelectedIdx],
-					theData->loadableProfiles[aNewPos]);
-				if( aSelectedIdx == theData->loadedProfileIdx )
-					theData->loadedProfileIdx = aNewPos;
-				else if( aNewPos == theData->loadedProfileIdx )
-					theData->loadedProfileIdx = aSelectedIdx;
+					theData->loadableProfiles[aSelectedProfileIdx],
+					theData->loadableProfiles[aTargetProfileIdx]);
 				theData->result.orderChanged = true;
-				updateProfileList(theDialog, theData, aNewPos);
+				updateProfileList(theDialog, theData, aTargetProfileIdx);
+				updateProfileSelectDialogState(theDialog, theData);
+			}
+			break;
+
+		case IDC_CHECK_AUTOLOAD:
+			if( HIWORD(wParam) == BN_CLICKED )
+			{
+				theData->result.autoLoadRequested = 
+					(IsDlgButtonChecked(theDialog, IDC_CHECK_AUTOLOAD)
+						== BST_CHECKED);
+			}
+			break;
+
+		case IDC_CHECK_ALL:
+			if( HIWORD(wParam) == BN_CLICKED )
+			{
+				theData->result.showParentProfilesRequested = 
+					(IsDlgButtonChecked(theDialog, IDC_CHECK_ALL)
+						== BST_CHECKED);
+				updateProfileList(theDialog, theData);
 				updateProfileSelectDialogState(theDialog, theData);
 			}
 			break;
@@ -640,7 +725,7 @@ static INT_PTR CALLBACK layoutItemSelectProc(
 		theItems = (std::vector<TreeViewDialogItem*>*)
 			(UINT_PTR)lParam;
 		DBG_ASSERT(theItems && !theItems->empty());
-		EnableWindow(GetDlgItem(theDialog, IDOK), FALSE);
+		setControlEnabled(theDialog, IDOK, FALSE);
 		{// Add available items to the tree
 			HWND hTreeView = GetDlgItem(theDialog, IDC_TREE_ITEMS);
 			DBG_ASSERT(hTreeView);
@@ -742,11 +827,11 @@ static INT_PTR CALLBACK layoutItemSelectProc(
 				tvItem.hItem = hSelectedItem;
 				SendMessage(nmhdr->hwndFrom, TVM_GETITEM, 0, (LPARAM)&tvItem);
 				const bool immutable = HIWORD(tvItem.lParam) != 0;
-				EnableWindow(GetDlgItem(theDialog, IDOK), !immutable);
+				setControlEnabled(theDialog, IDOK, !immutable);
 			}
 			else
 			{
-				EnableWindow(GetDlgItem(theDialog, IDOK), FALSE);
+				setControlEnabled(theDialog, IDOK, FALSE);
 			}
 		}
 		return (INT_PTR)TRUE;
@@ -1388,8 +1473,13 @@ static void dialogCheckGamepad(HWND theDialog, EDialogLayout theLayout)
 			case IDC_LIST_ITEMS:
 			case IDC_EDIT_PROFILE_NAME:
 				return;
-			default:
+			case IDOK:
+			case IDCANCEL:
+			case IDC_BUTTON_EDIT:
+			case IDC_CHECK_AUTOLOAD:
 				setDialogFocus(theDialog, IDC_LIST_ITEMS);
+				return;
+			case IDC_CHECK_ALL:
 				return;
 			}
 			break;
@@ -1402,17 +1492,53 @@ static void dialogCheckGamepad(HWND theDialog, EDialogLayout theLayout)
 			case IDC_EDIT_PROFILE_NAME:
 				setDialogFocus(theDialog, IDC_CHECK_AUTOLOAD);
 				return;
+			case IDOK:
+			case IDCANCEL:
+			case IDC_BUTTON_EDIT:
+			case IDC_CHECK_AUTOLOAD:
+				return;
+			case IDC_CHECK_ALL:
+			case IDC_BUTTON_MOVE_UP:
+			case IDC_BUTTON_MOVE_DOWN:
+			case IDC_BUTTON_DELETE:
+				input[1].ki.wVk = input[2].ki.wVk = VK_TAB;
+				SendInput(2, &input[1], sizeof(INPUT));
+				return;
 			}
-			return;
+			break;
 		case eDialogDir_Up:
 			switch(aFocusID)
 			{
 			case IDOK:
+				if( IsWindowVisible(GetDlgItem(theDialog, IDC_CHECK_ALL)) )
+					setDialogFocus(theDialog, IDC_CHECK_ALL);
 				return;
 			case IDC_EDIT_PROFILE_NAME:
 				setDialogFocus(theDialog, IDC_LIST_ITEMS);
 				return;
+			case IDC_CHECK_ALL:
+			case IDC_BUTTON_MOVE_UP:
+			case IDC_BUTTON_MOVE_DOWN:
+			case IDC_BUTTON_DELETE:
+				return;
 			}
+			break;
+		case eDialogDir_Down:
+			switch(aFocusID)
+			{
+			case IDC_CHECK_AUTOLOAD:
+				if( IsWindowEnabled(
+						GetDlgItem(theDialog, IDC_EDIT_PROFILE_NAME)) )
+				{ setDialogFocus(theDialog, IDC_EDIT_PROFILE_NAME); }
+				return;
+			case IDC_CHECK_ALL:
+			case IDC_BUTTON_MOVE_UP:
+			case IDC_BUTTON_MOVE_DOWN:
+			case IDC_BUTTON_DELETE:
+				setDialogFocus(theDialog, IDC_LIST_ITEMS);
+				return;
+			}
+			break;		
 		}
 	}
 	else if( theLayout == eDialogLayout_CharacterSelect )
@@ -1470,14 +1596,30 @@ static void dialogCheckGamepad(HWND theDialog, EDialogLayout theLayout)
 				switch(theLayout)
 				{
 				case eDialogLayout_ProfileSelect:
-					input[0].ki.wVk = input[3].ki.wVk = VK_SHIFT;
-					input[1].ki.wVk = input[2].ki.wVk = VK_TAB;
-					SendInput(4, &input[0], sizeof(INPUT));
+					if( IsWindowEnabled(
+							GetDlgItem(theDialog, IDC_EDIT_PROFILE_NAME)) )
+					{ setDialogFocus(theDialog, IDC_EDIT_PROFILE_NAME); }
 					return;
 				case eDialogLayout_CharacterSelect:
 					setDialogFocus(theDialog, IDC_CHECK_AUTOPROMPT);
 					return;
 				}
+			}
+		}
+	}
+	if( aNewDir == eDialogDir_Up &&
+		aFocusID == IDC_LIST_ITEMS &&
+		theLayout == eDialogLayout_ProfileSelect )
+	{// Check for pushing up while at top of list
+		if( HWND hListBox = GetDlgItem(theDialog, IDC_LIST_ITEMS) )
+		{
+			const int aListSelIdx = dropTo<int>(
+				SendMessage(hListBox, LB_GETCURSEL, 0, 0));
+			if( aListSelIdx <= 0 &&
+				IsWindowVisible(GetDlgItem(theDialog, IDC_CHECK_ALL)) )
+			{
+				setDialogFocus(theDialog, IDC_CHECK_ALL);
+				return;
 			}
 		}
 	}
@@ -1575,10 +1717,10 @@ void runDialog(HWND theDialog, EDialogLayout theLayout)
 //------------------------------------------------------------------------------
 
 ProfileSelectResult profileSelect(
-	std::vector<std::string>& theLoadableProfiles,
+	std::vector< std::pair<std::string, bool> >& theLoadableProfiles,
 	const std::vector<std::string>& theTemplateProfiles,
-	int theDefaultSelection, int theCurrentProfileID,
-	bool wantsAutoLoad, bool firstRun)
+	int theDefaultSelection,
+	bool wantsAutoLoad, bool firstRun, bool showParentProfiles)
 {
 	DBG_ASSERT(!theLoadableProfiles.empty());
 	DBG_ASSERT(!theTemplateProfiles.empty());
@@ -1587,6 +1729,7 @@ ProfileSelectResult profileSelect(
 	ProfileSelectResult result;
 	result.selectedIndex = theDefaultSelection;
 	result.autoLoadRequested = wantsAutoLoad;
+	result.showParentProfilesRequested = showParentProfiles;
 	result.cancelled = true;
 	result.orderChanged = false;
 
@@ -1594,7 +1737,6 @@ ProfileSelectResult profileSelect(
 		theLoadableProfiles,
 		theTemplateProfiles,
 		result,
-		theCurrentProfileID,
 		firstRun,
 		!TargetApp::targetWindowIsTopMost() ||
 		!TargetApp::targetWindowIsFullScreen());
@@ -1627,7 +1769,7 @@ void profileEdit(const std::vector<std::string>& theFileList, bool firstRun)
 					NULL, NULL, SW_SHOWNORMAL);
 	}
 
-	runDialog(aDialog, eDialogLayout_Basic);
+	runDialog(aDialog, eDialogLayout_ProfileSelect);
 }
 
 
